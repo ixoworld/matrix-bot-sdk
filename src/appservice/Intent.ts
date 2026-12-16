@@ -175,10 +175,7 @@ export class Intent {
                     // Now set up crypto
                     await this.client.crypto.prepare(await this.refreshJoinedRooms());
 
-                    this.appservice.on("room.event", (roomId, event) => {
-                        if (!this.knownJoinedRooms.includes(roomId)) return;
-                        this.client.crypto.onRoomEvent(roomId, event);
-                    });
+                    this.appservice.on("room.event", (roomId, event) => this.trackRoomEventForCrypto(roomId, event));
 
                     resolve();
                 } catch (e) {
@@ -289,6 +286,19 @@ export class Intent {
             this.knownJoinedRooms.push(returnedRoomId);
         }
         return returnedRoomId;
+    }
+
+    /**
+     * Passes a room event of a joined room to the crypto client (encryption state, device tracking).
+     * Not awaited by the event emitter, so it must never reject unhandled: that ends the process.
+     * Tracking missed on a failure is redone when the room is next used for encryption.
+     * @internal
+     */
+    public trackRoomEventForCrypto(roomId: string, event: any): void {
+        if (!this.knownJoinedRooms.includes(roomId)) return;
+        this.client.crypto.onRoomEvent(roomId, event).catch(e => {
+            LogService.warn("Intent", `Failed to update encryption tracking for ${roomId}:`, e);
+        });
     }
 
     /**
