@@ -710,8 +710,10 @@ export class Appservice extends EventEmitter {
         }
 
         LogService.info("Appservice", "Processing transaction " + txnId);
-        // eslint-disable-next-line no-async-promise-executor
-        this.pendingTransactions[txnId] = new Promise<void>(async (resolve) => {
+        // A plain async function, not `new Promise(async (resolve) => …)`: an error anywhere in the
+        // processing must reject this promise (answered with 500, so the homeserver resends the
+        // transaction), not escape as an unhandled rejection that never answers the request.
+        this.pendingTransactions[txnId] = (async (): Promise<void> => {
             // Process all the crypto stuff first to ensure that future transactions (if not this one)
             // will decrypt successfully. We start with EDUs because we need structures to put counts
             // and such into in a later stage, and EDUs are independent of crypto.
@@ -908,16 +910,19 @@ export class Appservice extends EventEmitter {
                 }
             }
 
-            resolve();
-        });
+        })();
 
         try {
             await this.pendingTransactions[txnId];
             await Promise.resolve(this.storage.setTransactionCompleted(txnId));
             res.status(200).json({});
         } catch (e) {
-            LogService.error("Appservice", e);
+            LogService.error("Appservice", `Transaction ${txnId} failed, the homeserver will resend it:`, e);
             res.status(500).json({});
+        } finally {
+            // A resend of a completed transaction is answered from the storage's completed record;
+            // a failed one is processed again. Keeping settled entries would grow without bound.
+            delete this.pendingTransactions[txnId];
         }
     }
 
