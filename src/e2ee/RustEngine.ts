@@ -81,16 +81,39 @@ export class RustEngine {
         }
     }
 
+    /**
+     * Track the given users' devices and prepare Olm sessions with them, so that a later
+     * encryption has less to do. Tracking is recorded locally; the requests are best effort. A
+     * failure is logged rather than thrown because nothing is lost: the key query stays pending
+     * for the next run(), and prepareEncrypt() claims any session still missing.
+     */
     public async addTrackedUsers(userIds: string[]) {
         await this.lock.acquire(SYNC_LOCK_NAME, async () => {
             const uids = userIds.map(u => new UserId(u));
             await this.machine.updateTrackedUsers(uids);
-
-            const keysClaim = await this.machine.getMissingSessions(uids);
-            if (keysClaim) {
-                await this.processKeysClaimRequest(keysClaim);
+            try {
+                await this.claimMissingSessions(uids);
+            } catch (e) {
+                LogService.warn("RustEngine", "Failed to prepare sessions for tracked users, will be retried on next use:", e);
             }
         });
+    }
+
+    /**
+     * Send the pending key queries, then claim one-time keys for the users' devices we have no
+     * Olm session with. The caller must hold the sync lock.
+     *
+     * The order matters: for a user with no known devices and a pending key query,
+     * getMissingSessions() waits up to 5 seconds for that query to be answered. It can only be
+     * sent under the sync lock, so asking first always waits the full time, blocking everything
+     * else which needs the lock (eg the crypto step of every appservice transaction).
+     */
+    private async claimMissingSessions(uids: UserId[]) {
+        await this.runOnly(RequestType.KeysQuery);
+        const keysClaim = await this.machine.getMissingSessions(uids);
+        if (keysClaim) {
+            await this.processKeysClaimRequest(keysClaim);
+        }
     }
 
     /**
@@ -118,11 +141,8 @@ export class RustEngine {
             await this.machine.updateTrackedUsers(uids);
             const request = this.machine.queryKeysForUsers(uids);
             await this.processKeysQueryRequest(request);
-
-            const keysClaim = await this.machine.getMissingSessions(uids);
-            if (keysClaim) {
-                await this.processKeysClaimRequest(keysClaim);
-            }
+            // The forced query above does not settle the pending one of a newly tracked user
+            await this.claimMissingSessions(uids);
         });
     }
 
@@ -204,11 +224,7 @@ export class RustEngine {
 
         await this.lock.acquire(SYNC_LOCK_NAME, async () => {
             await this.machine.updateTrackedUsers(members); // just in case we missed some
-            await this.runOnly(RequestType.KeysQuery);
-            const keysClaim = await this.machine.getMissingSessions(members);
-            if (keysClaim) {
-                await this.processKeysClaimRequest(keysClaim);
-            }
+            await this.claimMissingSessions(members);
         });
 
         await this.lock.acquire(roomId, async () => {
