@@ -50,3 +50,18 @@ appservice.on("room.failed_decryption", (roomId: string, event: any, error: Erro
 
 To control when encryption is set up for {@link Intent}s, set `intentOptions.encryption = false` in the appservice options
 and call `await intent.enableEncryption()` before encryption will be needed. It is safe to call multiple times.
+
+## Device tracking and transactions
+
+Every transaction starts with a crypto step which shares a lock with all other key management. For each user seen joining
+or being invited, the SDK tracks the user's devices under that lock: it sends the pending `/keys/query`, then claims
+one-time keys for devices it has no session with. If one of those requests fails, a warning is logged and it is retried
+the next time it is needed; the transaction is not affected.
+
+Up to `0.8.0-ixo.16` sessions were looked up before the key query was sent. The lookup waits up to 5 seconds for that
+query, so every newly seen user held the lock for 5 seconds. Transactions queued behind it, which under load exceeded the
+homeserver's transaction timeout (60 seconds in Synapse). This is fixed in `0.8.0-ixo.17`, and workarounds which replace
+`RustEngine.addTrackedUsers` can be removed.
+
+The 5 second wait remains possible for a user whose homeserver leaves them out of the `/keys/query` response entirely,
+instead of returning an empty device list or a failure.
