@@ -21,7 +21,7 @@ import { ICryptoRoomInformation } from "./ICryptoRoomInformation";
 import { EncryptionAlgorithm } from "../models/Crypto";
 import { EncryptionEvent } from "../models/events/EncryptionEvent";
 import { BackupManager } from "./BackupManager";
-import { LogService } from "../logging/LogService";
+import { extractRequestError, LogService } from "../logging/LogService";
 
 /**
  * @internal
@@ -94,7 +94,11 @@ export class RustEngine {
             try {
                 await this.claimMissingSessions(uids);
             } catch (e) {
-                LogService.warn("RustEngine", "Failed to prepare sessions for tracked users, will be retried on next use:", e);
+                LogService.warn(
+                    "RustEngine",
+                    "Failed to prepare sessions for tracked users, will be retried on next use:",
+                    extractRequestError(e), // a failed request can reject with the whole HTTP response
+                );
             }
         });
     }

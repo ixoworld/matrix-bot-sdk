@@ -151,6 +151,26 @@ describe('RustEngine', () => {
         });
     });
 
+    describe('addTrackedUsers logging', () => {
+        it('should not log the HTTP response of a failed request', async () => {
+            const warn = jest.spyOn(LogService, "warn").mockImplementation(() => {});
+            // What doHttpRequest rejects with when the error has no Matrix error body
+            const response = {
+                statusCode: 502,
+                headers: { "set-cookie": "s3cret" },
+                request: { headers: { Authorization: "Bearer s3cret" } },
+                body: "Bad Gateway",
+            };
+            const { engine } = await createEngine({ [KEYS_QUERY]: () => Promise.reject(response) });
+
+            await engine.addTrackedUsers([BOB]);
+
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(warn.mock.calls[0][2]).toEqual("Bad Gateway");
+            expect(JSON.stringify(warn.mock.calls)).not.toContain("s3cret");
+        });
+    });
+
     describe('ensureSessionsForUsers', () => {
         it('should not wait for the pending key query of a new user without devices', async () => {
             const { engine, requests } = await createEngine();
